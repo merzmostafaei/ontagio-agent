@@ -11,6 +11,7 @@ Raw log lines, user names, message texts and session ids never leave this machin
 the name of the log, the remote address, open ports, disk/CPU/memory use, and what is declared in the config.
 It only reads; it cannot change anything here and takes no orders from Ontagio.
 """
+import contextlib
 import datetime
 import hashlib
 import http.client
@@ -30,7 +31,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
 MAX_QUEUE = 5000
 KEEP_FREE = 500                 # of the queue, for what is not read from a log
@@ -586,6 +587,7 @@ class Agent:
             if refused and isinstance(refused, int):
                 self.lose(events=refused)                           # Ontagio did not understand them, for example too old after a long silence
             self.state["sent_at"] = time.time()
+            self.state.pop("refused", None)
             self.save()
             if not self.queue:
                 return
@@ -602,6 +604,10 @@ class Agent:
                     print("connected again", file=sys.stderr, flush=True)
                 problem = None
             except (OSError, ValueError) as exc:
+                if isinstance(exc, Refused) and self.state.get("refused") != exc.word:
+                    self.state["refused"] = exc.word                    # for "status": Ontagio answers, but does not want this service any more
+                    with contextlib.suppress(OSError):
+                        self.save()
                 if str(exc) != problem:
                     problem = str(exc)
                     print(f"cannot send, will keep trying: {problem}", file=sys.stderr, flush=True)
@@ -836,7 +842,10 @@ def status(path):
     for s in c.get("logs", []):
         print(f"  reads: {name_of(s)}" + ("   CANNOT BE READ" if name_of(s) in state.get("unread", {}) else ""))
     fresh = sent and time.time() - sent < max(90, 4 * c.get("every_seconds", 15))
-    if not fresh:
+    if state.get("refused") == "unknown_agent":
+        fresh = False
+        print("  REMOVED IN ONTAGIO. This service was removed or connected anew there. To take it off this machine too: ontagio-agent uninstall NUMBER")
+    elif not fresh:
         print("  ONTAGIO DOES NOT ANSWER NOW. Your programs do not notice; the events wait here and go out when it is back.")
     sys.exit(0 if fresh else 1)
 

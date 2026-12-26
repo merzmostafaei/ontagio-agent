@@ -172,7 +172,7 @@ def test_a_refused_token_is_explained(tmp_path, ontagio, monkeypatch):
         oa.enroll(settings(tmp_path, ontagio))
 
 
-def test_test_event_and_status(tmp_path, ontagio, capsys):
+def test_test_event_and_status(tmp_path, ontagio, capsys, monkeypatch):
     f = settings(tmp_path, ontagio, key="k" * 40, name="shop")
     oa.test(f)
     path, key, body, _ = ontagio.got[0]
@@ -186,6 +186,20 @@ def test_test_event_and_status(tmp_path, ontagio, capsys):
     with pytest.raises(SystemExit) as end:
         oa.status(f)
     assert end.value.code == 0 and "shop" in capsys.readouterr().out
+
+    def end_of_round(_):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(oa.time, "sleep", end_of_round)
+
+    def no(msg):
+        raise oa.Refused("unknown_agent")
+    a.send = no                                 # the person removed the service in Ontagio: that is not "no connection"
+    with pytest.raises(KeyboardInterrupt):
+        a.forever()
+    with pytest.raises(SystemExit) as end:
+        oa.status(f)
+    out = capsys.readouterr().out
+    assert end.value.code == 1 and "REMOVED IN ONTAGIO" in out and "NOT ANSWER" not in out
 
 
 @pytest.mark.skipif(oa.WINDOWS or oa.MAC, reason="other systems have only one loopback address")
