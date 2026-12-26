@@ -30,7 +30,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
 MAX_QUEUE = 5000
 KEEP_FREE = 500                 # of the queue, for what is not read from a log
@@ -801,7 +801,10 @@ def status(path):
           f"\n  events lost: {lost.get('events', 0)}, gaps in logs: {lost.get('gaps', 0)}")
     for s in c.get("logs", []):
         print(f"  reads: {name_of(s)}" + ("   CANNOT BE READ" if name_of(s) in state.get("unread", {}) else ""))
-    sys.exit(0 if sent and time.time() - sent < 300 else 1)
+    fresh = sent and time.time() - sent < max(90, 4 * c.get("every_seconds", 15))
+    if not fresh:
+        print("  ONTAGIO DOES NOT ANSWER NOW. Your programs do not notice; the events wait here and go out when it is back.")
+    sys.exit(0 if fresh else 1)
 
 
 def main():
