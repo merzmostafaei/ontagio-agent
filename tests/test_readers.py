@@ -3,6 +3,7 @@ import http.server
 import io
 import json
 import os
+import pathlib
 import subprocess
 import sys
 import threading
@@ -288,3 +289,10 @@ def test_own_events_go_out_of_a_log(tmp_path):
     log.write_text(SAFE % "x" + "\nsession started: ana\n")
     a.read_logs()
     assert [(e["kind"], e["service"], e["src_ip"], e["data"]["type"]) for e in a.queue] == [("service.event", "shop", "203.0.113.9", "call.expensive")] and "SECRET" not in json.dumps(a.queue) and "600111" not in json.dumps(a.queue)
+
+
+@pytest.mark.skipif(oa.WINDOWS, reason="sh")
+def test_without_a_terminal_the_installer_says_so():
+    line = next(x for x in (pathlib.Path(oa.__file__).parent / "install.sh").read_text().splitlines() if "nobody to ask" in x)
+    done = subprocess.run(["sh", "-c", 'die() { echo "$1"; exit 1; }\n' + line], stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True, timeout=10)
+    assert done.returncode == 1 and "nobody to ask" in done.stdout

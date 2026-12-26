@@ -54,7 +54,7 @@ noted() { grep -Fqxs "$1" "$SETTINGS/installed"; }
 YES=
 ask() {
     [ -z "$YES" ] || return 0
-    { : < /dev/tty; } 2> /dev/null || die "there is nobody to ask. Run it in a terminal, or add --yes."
+    (: < /dev/tty) 2> /dev/null || die "there is nobody to ask. Run it in a terminal, or add --yes."
     printf 'ontagio: %s [y/N] ' "$1" > /dev/tty
     read -r answer < /dev/tty || answer=
     case "$answer" in y|Y|yes|s|S|si|sí) return 0 ;; esac
