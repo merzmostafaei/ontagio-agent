@@ -1,0 +1,56 @@
+# The Ontagio agent, one for each connected service: ontagio-agent@12 is service 12. Installed by install.sh.
+[Unit]
+Description=Ontagio agent for service %i (only reads)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=ontagio-agent
+Group=ontagio-agent
+# Which logs it may read is decided by the groups of its user, or by a file that install.sh adds for a log that only root may read.
+# The settings with the key, and beside them the queue of events that are not sent yet. Only this user can read them.
+StateDirectory=ontagio-agent/%i
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/ontagio-agent/%i
+ExecStart=/usr/bin/env python3 -B /opt/ontagio-agent/current/ontagio_agent.py run /var/lib/ontagio-agent/%i/agent.json
+Restart=always
+RestartSec=30
+# The programs of this machine come first: little memory, a small part of one processor, and the last place at the disk.
+MemoryMax=300M
+CPUQuota=25%
+CPUWeight=20
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+
+# It may read, write only in its own folder, and talk to the network. Nothing else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+# AF_UNIX: systemctl is-active. AF_NETLINK: ss, the list of open ports.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

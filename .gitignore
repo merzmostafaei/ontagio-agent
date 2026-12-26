@@ -1,0 +1,17 @@
+__pycache__/
+.pytest_cache/
+.venv/
+.env
+.env.*
+*.key
+*.pem
+*.age
+*.gpg
+*.log
+*.zip
+*.conf.local
+*.local.json
+agent.json
+tunnel.env
+wg*.conf
+data/
