@@ -20,6 +20,8 @@ user's data. Write **one line of JSON** into a log that is connected as "Any pro
 **Never put names, telephone numbers, texts, passwords or keys into a line.** The agent passes on only the fields above. A type or reason that is
 a sentence, or has four digits in a row, is thrown away. All other fields are ignored.
 
+Write the line with the JSON function of your language, not by joining texts. The whole line must be the object: such text inside another line counts for nothing.
+
 ## Say at the start what you can send
 
 Bad things are rare, so Ontagio cannot know whether a quiet rule works. Write this line once when your program starts; the page of the service

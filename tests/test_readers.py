@@ -256,12 +256,12 @@ def test_own_events():
 
 
 @pytest.mark.parametrize("line", ['{"type": "call.expensive"}', '{"ontagio": 2, "type": "x"}', '{"ontagio": 1}', '{"ontagio": 1, "type": "called 34600111222"}', '{"ontagio": 1, "type": ["x"]}',
-                                  '"ontagio" broken {', '{"ontagio": 1, "type": "' + "x" * 200 + '"}'])
+                                  '"ontagio" broken {', 'GET /?q={"ontagio": 1, "type": "a.b"}', '{"user": "{\\"ontagio\\": 1, \\"type\\": \\"a.b\\"}"}', '{"ontagio": 1, "type": "' + "x" * 200 + '"}'])
 def test_what_is_no_own_event(line):
     assert oa.own_event(line) is None
 
 
-@pytest.mark.parametrize("reason", ["Ana wrote: hello, how are you?", "+34 600 111 222", "sk-ant-api03-AbCdEf1234567890", "card 4111", "ana perez", "Ana", {"a": 1}, "x" * 100])
+@pytest.mark.parametrize("reason", ["Ana wrote: hello, how are you?", "+34 600 111 222", "sk-" + "ant-api03-AbCdEf1234567890", "card 4111", "ana perez", "Ana", {"a": 1}, "x" * 100])
 def test_a_reason_is_only_a_word(reason):
     assert oa.own_event(json.dumps({"ontagio": 1, "type": "a.b", "reason": reason})) == ("", None, {"type": "a.b"})
 
