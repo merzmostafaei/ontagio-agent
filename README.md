@@ -46,6 +46,7 @@ most), and what did not fit is counted and shown in Ontagio as lost.
 | `install.sh`, `install.ps1` | install, status, test, update, uninstall |
 | `linux/`, `macos/`, `wazuh/` | templates that the installers use |
 | `tests/run.py` | all tests of the agent |
-| `docs/` | formats of logs |
+| `docs/` | [guide in Persian](docs/connect.fa.md), [own security events](docs/events.md), [formats of logs](docs/logs.md) |
 
 If your program writes its log in a form that the agent does not know, see [docs/logs.md](docs/logs.md).
+To report security events that only your program can see, write one line of JSON: [docs/events.md](docs/events.md).

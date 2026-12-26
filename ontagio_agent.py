@@ -30,7 +30,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
 MAX_QUEUE = 5000
 KEEP_FREE = 500                 # of the queue, for what is not read from a log
@@ -116,6 +116,36 @@ def parse_web(line):
     if status in ("401", "403"):
         return "signin.refused", ip
     return ("service.error", "") if re.fullmatch(r"5\d\d", status) else None
+
+
+OWN_TYPE = re.compile(r"[a-z][a-z0-9_]{0,29}(?:\.[a-z][a-z0-9_]{0,29}){0,3}")
+
+
+def own_event(line):
+    """A security event that the program reports itself: one JSON object per line with "ontagio": 1 (docs/events.md). Only the fields named
+    here go on; a reason must be one short word of code, so no name, number or message can travel in it. (type, address, time, facts), or None."""
+    if '"ontagio"' not in line[:4000]:
+        return None
+    o = as_object(line)
+    if not o or o.get("ontagio") != 1:
+        return None
+
+    def word(v):
+        v = v.strip() if isinstance(v, str) else ""
+        return v if OWN_TYPE.fullmatch(v) and not re.search(r"\d{4}", v) else ""
+    if isinstance(o.get("sends"), list):
+        return "", None, {"sends": [w for w in map(word, o["sends"][:40]) if w]}
+    data = {"type": word(o.get("type"))}
+    if not data["type"]:
+        return None
+    if o.get("severity") in ("info", "low", "medium", "high", "critical"):
+        data["severity"] = o["severity"]
+    if word(o.get("reason")):
+        data["reason"] = word(o["reason"])
+    if type(o.get("count")) is int and 0 < o["count"] <= 10**9:
+        data["count"] = o["count"]
+    ts = moment(o.get("time"))
+    return address(o.get("src_ip")), ts if ts and time.time() - 6 * 86400 < ts < time.time() + 60 else None, data
 
 
 def parse_app(line, words=()):
@@ -308,6 +338,10 @@ class Agent:
             size -= used
             self.watch(name, s["service"], problem)
             for key, ts, line in lines:
+                own = own_event(line) if s["parser"] == "app" else None
+                if own:
+                    self.add("service.event", s["service"], own[0], own[1] or ts, f"{name}:{key}", **own[2])
+                    continue
                 hit = parse_app(line, s.get("refused", ())) if s["parser"] == "app" else PARSERS[s["parser"]](line)
                 if hit:
                     self.add(hit[0], s["service"], hit[1], ts, f"{name}:{key}")

@@ -242,3 +242,35 @@ def test_real_system_can_be_read():
     assert snap["disks"] and snap["ports"] and 0 < snap["ram"] <= 100
     done = subprocess.run([sys.executable, oa.__file__], capture_output=True, text=True)
     assert done.returncode == 1 and "enroll CONFIG" in done.stderr
+
+
+SAFE = '{"ontagio": 1, "type": "call.expensive", "time": "%s", "severity": "high", "reason": "premium_number", "src_ip": "203.0.113.9", "count": 3, "number": "+34600111222", "text": "SECRET"}'
+
+
+def test_own_events():
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+    ip, ts, data = oa.own_event(SAFE % at)
+    assert ip == "203.0.113.9" and 55 < time.time() - ts < 65 and data == {"type": "call.expensive", "severity": "high", "reason": "premium_number", "count": 3}
+    assert oa.own_event('{"ontagio": 1, "type": "door.forced", "time": "1999-01-01T00:00:00Z"}') == ("", None, {"type": "door.forced"})
+    assert oa.own_event('{"ontagio": 1, "sends": ["call.spam", "Ana Perez 600111222", 5]}') == ("", None, {"sends": ["call.spam"]})
+
+
+@pytest.mark.parametrize("line", ['{"type": "call.expensive"}', '{"ontagio": 2, "type": "x"}', '{"ontagio": 1}', '{"ontagio": 1, "type": "called 34600111222"}', '{"ontagio": 1, "type": ["x"]}',
+                                  '"ontagio" broken {', '{"ontagio": 1, "type": "' + "x" * 200 + '"}'])
+def test_what_is_no_own_event(line):
+    assert oa.own_event(line) is None
+
+
+@pytest.mark.parametrize("reason", ["Ana wrote: hello, how are you?", "+34 600 111 222", "sk-ant-api03-AbCdEf1234567890", "card 4111", "ana perez", "Ana", {"a": 1}, "x" * 100])
+def test_a_reason_is_only_a_word(reason):
+    assert oa.own_event(json.dumps({"ontagio": 1, "type": "a.b", "reason": reason})) == ("", None, {"type": "a.b"})
+
+
+def test_own_events_go_out_of_a_log(tmp_path):
+    log = tmp_path / "a.log"
+    log.write_text("")
+    a = agent(tmp_path, logs=[{"file": str(log), "parser": "app", "service": "shop"}])
+    a.read_logs()
+    log.write_text(SAFE % "x" + "\nsession started: ana\n")
+    a.read_logs()
+    assert [(e["kind"], e["service"], e["src_ip"], e["data"]["type"]) for e in a.queue] == [("service.event", "shop", "203.0.113.9", "call.expensive")] and "SECRET" not in json.dumps(a.queue) and "600111" not in json.dumps(a.queue)
