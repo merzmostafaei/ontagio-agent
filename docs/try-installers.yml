@@ -1,0 +1,64 @@
+# NOT ACTIVE. To use it: save it as .github/workflows/try-installers.yml on github.com (Add file > Create new file).
+# Tries the agent and the installers on real Linux, macOS and Windows machines of GitHub, against a stand-in for Ontagio.
+# Only by hand (Actions > try-installers > Run workflow), because a private repository pays with its minutes:
+# one minute of Windows counts as 2 and one of macOS as 10. A run takes about 5 minutes on each.
+name: try-installers
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix: {os: [ubuntu-24.04, macos-15]}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.13'}
+      - run: pip install pytest==8.4.2 && python -B tests/run.py
+      - name: install, twice, test, uninstall
+        run: |
+          python tests/fake_ontagio.py 8099 "$RUNNER_TEMP/got" > "$RUNNER_TEMP/sum" &
+          sleep 2
+          touch /tmp/app.log
+          for n in 1 2; do
+            sudo sh install.sh --service 7 --token once_test --url http://127.0.0.1:8099 --sum "$(cat "$RUNNER_TEMP/sum")" --log ssh --log file:app:/tmp/app.log --yes
+          done
+          sleep 20
+          echo '{"event": "login_failed", "src_ip": "203.0.113.9"}' >> /tmp/app.log
+          sleep 25
+          sudo ontagio-agent status
+          grep -q signin.refused "$RUNNER_TEMP/got"
+          sudo ontagio-agent update
+          sudo ontagio-agent uninstall --yes
+          test ! -e /opt/ontagio-agent && test ! -e /var/lib/ontagio-agent
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.13'}
+      - run: pip install pytest==8.4.2; python -B tests/run.py
+      - name: install, twice, test, uninstall
+        shell: powershell
+        run: |
+          $got = "$env:RUNNER_TEMP\got"
+          Start-Process python -ArgumentList 'tests/fake_ontagio.py', '8099', $got -RedirectStandardOutput "$env:RUNNER_TEMP\sum" -NoNewWindow
+          Start-Sleep 3
+          $sum = (Get-Content "$env:RUNNER_TEMP\sum" -TotalCount 1).Trim()
+          New-Item C:\app.log -Force | Out-Null
+          foreach ($n in 1, 2) {
+            & ([scriptblock]::Create((Get-Content install.ps1 -Raw))) install -Service 7 -Token once_test -Url http://127.0.0.1:8099 -Sum $sum -Log ssh,'file:app:C:\app.log' -Yes
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          Start-Sleep 25
+          Add-Content C:\app.log '{"event": "login_failed", "src_ip": "203.0.113.9"}'
+          Start-Sleep 30
+          ontagio-agent status; if ($LASTEXITCODE) { exit 1 }
+          if (-not (Select-String -Path $got -Pattern 'signin.refused' -Quiet)) { exit 1 }
+          ontagio-agent uninstall -Yes; if ($LASTEXITCODE) { exit 1 }
+          if (Test-Path 'C:\ProgramData\OntagioAgent') { exit 1 }
