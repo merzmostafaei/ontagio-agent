@@ -321,6 +321,8 @@ missing_packages() {
         have wg-quick || MISSING="$MISSING wireguard-tools"
         have nft || MISSING="$MISSING nftables"
     fi
+    # The Wazuh package for Debian and Ubuntu does not install without it.
+    [ -z "${WITH_WAZUH:-}${want_wazuh:-}" ] || ! have dpkg || dpkg -s lsb-release > /dev/null 2>&1 || MISSING="$MISSING lsb-release"
     [ -z "$MISSING" ] || have apt-get || have dnf || die "install these packages first, then run this command again: $MISSING"
 }
 
