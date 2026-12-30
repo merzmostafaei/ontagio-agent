@@ -400,7 +400,7 @@ put_icon() {
 }
 take_icon() {
     [ -z "$MAC" ] || return 0
-    sed -n 's/^icon //p' "$SETTINGS/installed" 2> /dev/null | while read -r p; do ! valid_id "$p" || as_person "$p" --no-icon; done
+    ! find_python || sed -n 's/^icon //p' "$SETTINGS/installed" 2> /dev/null | while read -r p; do ! valid_id "$p" || as_person "$p" --no-icon; done
     rm -f -- "${ICON:?}"
 }
 
@@ -718,7 +718,7 @@ setup() {
     [ -z "$want_tailscale" ] || install_tailscale
     sign_in_to_tailscale "$from"
     find_addresses
-    case "$from" in "$OPT"/*) VERSION=$(readlink "$OPT/current") ;; *)
+    case "$from" in "$OPT"/*) VERSION=$(readlink "$OPT/current"); put_icon ;; *)
         temp
         mkdir "$TEMP/new"
         for f in ontagio_agent.py install.sh install.ps1 linux macos wazuh; do cp -R "$from/$f" "$TEMP/new/"; done

@@ -9,11 +9,11 @@ Ontagio itself is another repository. Here is nothing that belongs to one custom
 
 ```sh
 gh repo clone merzmostafaei/ontagio-agent
-sudo ./ontagio-agent/install.sh
+./ontagio-agent/install.sh
 ```
 
-It installs the agent, WireGuard, the Wazuh agent and, for a device without a public address, Tailscale. Then it shows **one code**. Paste it in Ontagio: Services → Add a service.
-Leave out a part with `--without-wazuh` or `--without-tailscale`. The code works once; until then show it to nobody.
+It installs the agent, WireGuard, the Wazuh agent and, for a device without a public address, Tailscale. With a desktop it does that in a window, and leaves the icon **Connect to Ontagio**; without one, in the terminal. Then it shows **one code**. Paste it in Ontagio: Services → Add a service.
+Leave out a part in the terminal: `sudo ./ontagio-agent/install.sh --without-wazuh` or `--without-tailscale`. The code works once; until then show it to nobody.
 
 **Mac, Windows, or without access to this repository:** do not download anything from here. In Ontagio open **Services → Add a service → Other ways** and answer three questions. Ontagio then shows **one
 command** for that service. It carries the installer inside it, so the server needs no access to this repository and no GitHub login.
