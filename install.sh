@@ -495,9 +495,12 @@ load_wazuh() {          # the package; it does not run yet
 install_wazuh() {
     load_wazuh
     [ -n "$WAZUH_READY" ] || return 0
-    watched='    <directories>/etc,/usr/bin,/usr/sbin,/bin,/sbin,/boot</directories>'
+    # In real time: Wazuh forgets its list of files at each start, so with a slow round alone a computer that is switched off every day would never report a change.
+    watched='    <directories realtime="yes">/etc,/usr/bin,/usr/sbin,/bin,/sbin,/boot</directories>'
+    every=43200
+    [ -z "$MAC" ] || every=3600            # Wazuh has no real time on a Mac
     [ -z "$MAC" ] || watched='    <directories>/etc,/usr/local/bin,/usr/local/sbin,/Library/LaunchDaemons,/Library/LaunchAgents</directories>'
-    sed "s/@ONTAGIO@/$ONTAGIO_IP/; s/@NAME@/ontagio-$MY_IP/; s#@DIRECTORIES@#$watched#" "$OPT/current/wazuh/ossec.conf" > "$TEMP/ossec.conf"
+    sed "s/@ONTAGIO@/$ONTAGIO_IP/; s/@NAME@/ontagio-$MY_IP/; s#@DIRECTORIES@#$watched#; s/@EVERY@/$every/" "$OPT/current/wazuh/ossec.conf" > "$TEMP/ossec.conf"
     cat "$TEMP/ossec.conf" > "$WAZUH_HOME/etc/ossec.conf"               # keeps the owner and the rights of the file
     if [ -n "$MAC" ]; then "$WAZUH_HOME/bin/wazuh-control" restart > /dev/null || say "the Wazuh agent did not start"
     else systemctl daemon-reload; systemctl enable -q wazuh-agent; systemctl restart wazuh-agent || say "the Wazuh agent did not start"; fi

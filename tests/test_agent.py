@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import ontagio_agent as oa
 import pytest
@@ -432,3 +433,18 @@ def installer(tmp_path, *args):
 def test_the_installer_refuses_unknown_words_and_changes_nothing(tmp_path, args):
     r = installer(tmp_path, *args)
     assert r.returncode != 0 and "ontagio2~" not in r.stdout and not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("mac,every,real_time", [("", "43200", True), ("yes", "3600", False)])
+def test_wazuh_reports_a_changed_file_soon(tmp_path, mac, every, real_time):
+    """Wazuh forgets its list of files at each start (seen with 4.14.12): a round every 12 hours alone finds nothing on a computer that is switched off at night."""
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "install.sh").read_text()
+    function = "install_wazuh() {" + text.split("\ninstall_wazuh() {")[1].split("\n}\n")[0] + "\n}\n"
+    (tmp_path / "current").symlink_to(root)
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "bin").mkdir()
+    script = f"set -eu\nMAC='{mac}' OPT={tmp_path} TEMP={tmp_path} WAZUH_HOME={tmp_path} ONTAGIO_IP=10.77.0.1 MY_IP=10.77.0.2 WAZUH_READY=yes\nload_wazuh() {{ :; }}; systemctl() {{ :; }}; say() {{ :; }}\n{function}install_wazuh\n"
+    subprocess.run(["sh", "-c", script], check=True, timeout=20)
+    conf = (tmp_path / "etc/ossec.conf").read_text()
+    assert "@" not in conf and f"<frequency>{every}</frequency>\n    <scan_on_start>" in conf and ('<directories realtime="yes">/etc,' in conf) == real_time and conf.count("<directories") == 1

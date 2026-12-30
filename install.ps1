@@ -183,8 +183,8 @@ function Install-Wazuh {
         Note 'wazuh'
         Run 'msiexec.exe' @('/i', "`"$msi`"", '/qn', '/norestart') @(0, 3010)
     }
-    $dirs = '    <directories>%WINDIR%/System32/drivers/etc,%WINDIR%/System32/Tasks,%PROGRAMDATA%/Microsoft/Windows/Start Menu/Programs/Startup</directories>'
-    Write-Text (Join-Path $Ossec 'ossec.conf') ((Get-Content (Join-Path $Opt 'ossec.conf') -Raw).Replace('@ONTAGIO@', $TunnelIp).Replace('@NAME@', "ontagio-$MyIp").Replace('@DIRECTORIES@', $dirs))
+    $dirs = '    <directories realtime="yes">%WINDIR%/System32/drivers/etc,%WINDIR%/System32/Tasks,%PROGRAMDATA%/Microsoft/Windows/Start Menu/Programs/Startup</directories>'
+    Write-Text (Join-Path $Ossec 'ossec.conf') ((Get-Content (Join-Path $Opt 'ossec.conf') -Raw).Replace('@ONTAGIO@', $TunnelIp).Replace('@NAME@', "ontagio-$MyIp").Replace('@DIRECTORIES@', $dirs).Replace('@EVERY@', '43200'))
     Restart-Service WazuhSvc
 }
 
