@@ -5,7 +5,17 @@ Ontagio itself is another repository. Here is nothing that belongs to one custom
 
 ## Install
 
-Do not download anything from here. In Ontagio open **Services → Add a service** and answer three questions. Ontagio then shows **one
+**Linux, everything together:**
+
+```sh
+gh repo clone merzmostafaei/ontagio-agent
+sudo ./ontagio-agent/install.sh
+```
+
+It installs the agent, WireGuard, the Wazuh agent and, for a device without a public address, Tailscale. Then it shows **one code**. Paste it in Ontagio: Services → Add a service.
+Leave out a part with `--without-wazuh` or `--without-tailscale`. The code works once; until then show it to nobody.
+
+**Mac, Windows, or without access to this repository:** do not download anything from here. In Ontagio open **Services → Add a service → Other ways** and answer three questions. Ontagio then shows **one
 command** for that service. It carries the installer inside it, so the server needs no access to this repository and no GitHub login.
 
 | System | Where to paste it | Needs |
@@ -22,12 +32,13 @@ On Linux and macOS put `sudo` in front.
 
 | Command | What it does |
 |---|---|
+| `ontagio-agent code` | a new code: to connect this device again, or because the first one was lost (Linux) |
 | `ontagio-agent status` | is it sending, what waits, what was lost |
 | `ontagio-agent test` | sends one harmless test event |
 | `ontagio-agent update` | installs the version that your Ontagio offers now |
 | `ontagio-agent uninstall` | removes only what the installer added. `uninstall 12` removes only service 12 |
 
-Packages of the system that were missing before (Python, WireGuard, nftables) stay after an uninstall, because something else may use them
+Packages of the system that were missing before (Python, WireGuard, nftables, Tailscale) stay after an uninstall, because something else may use them
 by then. The command names them.
 
 ## What is sent
