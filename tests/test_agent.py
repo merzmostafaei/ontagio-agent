@@ -422,3 +422,13 @@ def test_two_logs_of_one_service_share_the_ticket(tmp_path):
     assert said() == [("service.up", "log: app")]                               # one failure of a is no report
     a.watch("c", "other", "")
     assert said() == [("service.up", "log: other")]
+
+
+def installer(tmp_path, *args):
+    return subprocess.run(["sh", str(oa.__file__).replace("ontagio_agent.py", "install.sh"), *args], cwd=tmp_path, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+
+
+@pytest.mark.parametrize("args", [("--nonsense",), ("code", "--nonsense")])
+def test_the_installer_refuses_unknown_words_and_changes_nothing(tmp_path, args):
+    r = installer(tmp_path, *args)
+    assert r.returncode != 0 and "ontagio2~" not in r.stdout and not list(tmp_path.iterdir())

@@ -899,7 +899,7 @@ def code(port, key, addresses, kept, out):
     """Prints the code, waits for the call, and leaves what it said in the file `out` for install.sh."""
     secret = secrets.token_bytes(32)
     print("\n  Your code (copy all of it):\n\n" + make_code(secret, key, int(port), addresses, socket.gethostname(), kept) + "\n\n"
-          "  In Ontagio: Services > Add a device > paste it.\n"
+          "  In Ontagio: Services > Add a service > paste it.\n"
           "  It works once, for 24 hours, while this window is open. Show it to nobody else.\n", flush=True)
     try:
         found = wait_for_call(secret, int(port), 24 * 3600)
