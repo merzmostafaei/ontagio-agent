@@ -1,7 +1,9 @@
 #!/bin/sh
 # Connects this Linux server or Mac to Ontagio, and looks after the connection later.
 #
-#   (first time)  the command that Ontagio shows in "Connect a service"
+#   sudo ./install.sh                      (first time, Linux) installs everything and shows ONE code for Ontagio
+#   sudo ontagio-agent code                a new code: the old one was lost, or to connect this device again
+#   (or, for a Mac and Windows) the command that Ontagio shows in "Connect a service"
 #   sudo ontagio-agent status              is it sending, what waits, what was lost
 #   sudo ontagio-agent test [ID]           send one harmless test event
 #   sudo ontagio-agent update              the version that your Ontagio offers now
@@ -10,6 +12,7 @@
 # It shows what it will change and asks first. It can be run again at any time. It never touches your programs, their data or
 # their settings, and restarts none of them.
 set -eu
+TAILSCALE_KEY=3e03dacf222698c60b8e2f990b809ca1b3e104de127767864284e6c228f1fb39       # the key that signs its packages
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/homebrew/bin
 export PATH
 LC_ALL=C
@@ -38,6 +41,7 @@ WG=/etc/wireguard
 WAZUH_HOME=/var/ossec
 [ -z "$MAC" ] || WAZUH_HOME=/Library/Ossec
 TEMP=
+ONE_CODE=
 
 say() { echo "ontagio: $*"; }
 die() { echo "ontagio: $*" >&2; exit 1; }
@@ -180,13 +184,51 @@ for f in (aws, google, azure):
 PY
 )
     fi
-    if [ -z "$public" ] && [ -z "$YES" ]; then
+    if [ -z "$public" ] && [ -z "$YES$ONE_CODE" ]; then
         printf 'ontagio: I find no public address here. If you know one (the address that you use with SSH), type it.\n         If this machine is in the same home or office network as Ontagio, just press Enter: ' > /dev/tty
         read -r public < /dev/tty || public=
         public=$(printf %s "$public" | tr -cd '0-9a-fA-F:.')
     fi
     # shellcheck disable=SC2086
-    ADDRESSES=$(printf '%s\n' $public $near | awk 'NF && !s[$0]++' | head -n 4 | paste -sd, -)
+    ADDRESSES=$(printf '%s\n' $(tailscale_address) $public $near | awk 'NF && !s[$0]++' | head -n 4 | paste -sd, -)
+}
+
+# --- Tailscale: a program of another company. With it Ontagio finds this device in any network, also behind a router. Our own tunnel runs inside it.
+tailscale_state() { ! have tailscale || tailscale status --json 2> /dev/null | sed -n 's/^ *"BackendState": "\([A-Za-z]*\)".*/\1/p' | head -n 1; }
+tailscale_address() { [ "$(tailscale_state)" != Running ] || tailscale ip -4 2> /dev/null | head -n 1; }
+
+tailscale_source() {        # prints where its packages for this system are, or nothing
+    [ -r /etc/os-release ] && have apt-get || return 0
+    ( . /etc/os-release
+      case "$ID" in
+          ubuntu|debian) [ -z "${VERSION_CODENAME:-}" ] || echo "$ID $VERSION_CODENAME" ;;
+          parrot) [ "${VERSION_ID%%.*}" != 7 ] || echo "debian trixie" ;;
+      esac )
+}
+
+install_tailscale() {
+    # shellcheck disable=SC2046
+    set -- $(tailscale_source)
+    temp
+    "$PYTHON" -c 'import shutil, sys, urllib.request; shutil.copyfileobj(urllib.request.urlopen(sys.argv[1], timeout=60), open(sys.argv[2], "wb"))' "https://pkgs.tailscale.com/stable/$1/$2.noarmor.gpg" "$TEMP/tailscale.gpg" 2> /dev/null &&
+        [ "$(sum256 "$TEMP/tailscale.gpg")" = "$TAILSCALE_KEY" ] || { say "the key of Tailscale could not be loaded or is another one. It goes on without Tailscale."; return 0; }
+    say "installing Tailscale"
+    install -m 644 "$TEMP/tailscale.gpg" /usr/share/keyrings/tailscale-archive-keyring.gpg
+    echo "deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/$1 $2 main" > /etc/apt/sources.list.d/tailscale.list
+    if DEBIAN_FRONTEND=noninteractive apt-get update -qq 2> /dev/null; DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq --no-remove tailscale > /dev/null; then note "package tailscale"
+    else
+        rm -f -- /etc/apt/sources.list.d/tailscale.list
+        say "Tailscale could not be installed. It goes on without."
+    fi
+}
+
+sign_in_to_tailscale() {
+    have tailscale && [ "$(tailscale_state)" != Running ] || return 0
+    [ -z "$YES" ] && (: < /dev/tty) 2> /dev/null || { say "Tailscale is not signed in. If Ontagio is in another network: sudo tailscale up, then sudo ontagio-agent code"; return 0; }
+    printf 'ontagio: Sign in to Tailscale now? It shows a link to open. Use the same account as on the computer of Ontagio.\n         Only if both are in the same network it is not needed: then type n. [Y/n] ' > /dev/tty
+    read -r answer < /dev/tty || answer=n
+    case "$answer" in n|N|no) return 0 ;; esac
+    tailscale up --accept-dns=false --timeout=10m || say "it is not signed in. Later: sudo tailscale up, then sudo ontagio-agent code"
 }
 
 connection_code() {
@@ -296,10 +338,15 @@ install_packages() {
 # --- the program itself: one archive from Ontagio, checked against the sum in the command
 install_program() {
     temp
+    rm -rf -- "${TEMP:?}/new"
     get /agent/bundle "$TEMP/bundle.tar.gz" || die "Ontagio did not send the program. Run the command again."
     [ "$(sum256 "$TEMP/bundle.tar.gz")" = "$1" ] || die "the program is not the one that the command names (its checksum is different). Ask Ontagio for a new command."
     mkdir "$TEMP/new"
     tar -xzf "$TEMP/bundle.tar.gz" -C "$TEMP/new" --no-same-owner
+    put_program
+}
+
+put_program() {         # $TEMP/new becomes the program
     VERSION=$(sed -n 's/^VERSION = "\([0-9][0-9.]*\)"$/\1/p' "$TEMP/new/ontagio_agent.py")
     [ -n "$VERSION" ] || die "the archive is not complete"
     mkdir -p "$OPT" "$(dirname "$COMMAND")"
@@ -367,7 +414,8 @@ agent() {       # agent COMMAND ID
 }
 
 # --- Wazuh: watches the files of the system. It reads no logs (the Ontagio agent does), and it can never act: active response is off.
-install_wazuh() {
+load_wazuh() {          # the package; it does not run yet
+    WAZUH_READY=
     if [ -e "$WAZUH_HOME/etc/ossec.conf" ] && ! noted wazuh; then
         say "there is already a Wazuh agent here that we did not install. It stays as it is."
         return 0
@@ -399,6 +447,12 @@ install_wazuh() {
         esac
         note "wazuh $WAZUH"
     fi
+    WAZUH_READY=yes
+}
+
+install_wazuh() {
+    load_wazuh
+    [ -n "$WAZUH_READY" ] || return 0
     watched='    <directories>/etc,/usr/bin,/usr/sbin,/bin,/sbin,/boot</directories>'
     [ -z "$MAC" ] || watched='    <directories>/etc,/usr/local/bin,/usr/local/sbin,/Library/LaunchDaemons,/Library/LaunchAgents</directories>'
     sed "s/@ONTAGIO@/$ONTAGIO_IP/; s/@NAME@/ontagio-$MY_IP/; s#@DIRECTORIES@#$watched#" "$OPT/current/wazuh/ossec.conf" > "$TEMP/ossec.conf"
@@ -456,6 +510,7 @@ add_log() {
 
 install_all() {
     need_root
+    ONE_CODE=''
     SERVICE='' TOKEN='' URL='' SUM='' ONTAGIO_KEY='' ONTAGIO_IP='' MY_IP='' WITH_WAZUH='' LOGS='' BIND='' PORT='' DOCKER_ROOT='' ADDRESSES=''
     while [ $# -gt 0 ]; do
         case "$1" in --yes) YES=yes; shift; continue ;; --wazuh) WITH_WAZUH=yes; shift; continue ;; esac
@@ -535,12 +590,32 @@ install_all() {
         reachable || die "Ontagio does not answer at $URL. Check that this machine can open that address."
     fi
     install_program "$SUM"
+    finish
+}
+
+finish() {              # the tunnel works and the program is here: this service gets its settings and its own key, and starts
     make_user
     mkdir -p "$DATA/$SERVICE"
     chmod 700 "$DATA/$SERVICE"
     # The old key stays usable until Ontagio has accepted the new one.
     [ ! -f "$DATA/$SERVICE/agent.json" ] || cp -p "$DATA/$SERVICE/agent.json" "$DATA/$SERVICE/agent.before.json"
-    write_settings "$SERVICE"
+    if [ -n "$ONE_CODE" ] && [ -f "$DATA/$SERVICE/agent.json" ]; then
+        # The same device again: it goes on reading what it read. Only its key is new.
+        "$PYTHON" - "$DATA/$SERVICE/agent.json" "$URL" "$BIND" << 'PY'
+import json, os, sys
+path, url, bind = sys.argv[1:]
+c = json.load(open(path))
+c.update(url=url, bind=bind)
+c.pop("key", None)
+with open(path + ".new", "w") as f:
+    json.dump(c, f, indent=1)
+os.replace(path + ".new", path)
+PY
+        LOGS=$("$PYTHON" -c 'import json, sys
+for g in json.load(open(sys.argv[1]))["logs"]:
+    k = next(k for k in ("file", "docker", "journal", "system") if k in g)
+    print(k, g["parser"], g[k], sep=":")' "$DATA/$SERVICE/agent.json")
+    else write_settings "$SERVICE"; fi
     if ! printf '%s\n' "$TOKEN" | agent enroll "$SERVICE"; then
         if [ -f "$DATA/$SERVICE/agent.before.json" ]; then mv "$DATA/$SERVICE/agent.before.json" "$DATA/$SERVICE/agent.json"; else rm -rf -- "${DATA:?}/${SERVICE:?}"; fi
         exit 1
@@ -553,6 +628,85 @@ install_all() {
     agent test "$SERVICE"
     echo
     say "DONE. This machine is connected (agent $VERSION). Ontagio shows it as connected."
+}
+
+# Everything together, and one code. Nothing from Ontagio is needed before.
+setup() {
+    need_root
+    [ -z "$MAC" ] || die "this way is for Linux. For a Mac use the command that Ontagio shows: Services > Add a device > Other ways."
+    ONE_CODE=yes LOGS='' BIND='' DOCKER_ROOT='' ADDRESSES='' TOKEN='' want_wazuh=yes want_tailscale=yes
+    for a in "$@"; do
+        case "$a" in --yes) YES=yes ;; --without-wazuh) want_wazuh='' ;; --without-tailscale) want_tailscale='' ;;
+            *) die "unknown option $a. There are: --without-wazuh --without-tailscale --yes" ;; esac
+    done
+    from=$(dirname "$(readlink -f "$0")")
+    [ -f "$from/ontagio_agent.py" ] && [ -f "$from/linux/ontagio-agent@.service" ] && [ -f "$from/wazuh/ossec.conf" ] || die "run it in the folder that you got with git clone"
+    ONTAGIO_KEY=later
+    missing_packages
+    free_port
+    before=''
+    [ ! -f "$SETTINGS/tunnel.env" ] || before=$(. "$SETTINGS/tunnel.env"; echo "$ONTAGIO_KEY")
+    find_addresses
+    # A server with a public IPv4 address is found without Tailscale.
+    if have tailscale || [ -z "$(tailscale_source)" ]; then want_tailscale=''; fi
+    for a in $(echo "$ADDRESSES" | tr , ' '); do case "$a" in *:*) ;; *) private "$a" || want_tailscale='' ;; esac; done
+    [ -z "$want_wazuh" ] || ! noted "wazuh $WAZUH" || want_wazuh=done
+
+    echo
+    echo "  Ontagio will now do this on $(hostname), and nothing else:"
+    echo
+    [ -z "$MISSING" ] || echo "   * install these packages of your system: $MISSING"
+    [ -z "$want_tailscale" ] || echo "   * install Tailscale, a program of another company, so that Ontagio finds this device in any network. It needs a free account."
+    echo "   * a WireGuard tunnel \"$TUNNEL\" that carries only the messages to Ontagio, on UDP port $PORT"
+    ! ufw_on || echo "   * open UDP port $PORT in the firewall ufw"
+    ! firewalld_on || echo "   * open UDP port $PORT in the firewall firewalld"
+    echo "   * install the Ontagio agent in $OPT. It only reads: the sign-ins to this computer (SSH). You can add logs later in Ontagio."
+    echo "     It sends only the kind of event, the time and the remote address. Never the text of a log, names, messages or passwords."
+    [ "$want_wazuh" != yes ] || echo "   * install the Wazuh agent $WAZUH. It watches the files of the system and only reports; it cannot act (active response is off)."
+    echo
+    echo "  Your programs are not changed and not restarted. To undo everything: sudo ontagio-agent uninstall"
+    echo
+    ask "Go on?" || die "nothing was changed"
+
+    mkdir -p "$SETTINGS" "$DATA"
+    chmod 700 "$SETTINGS"
+    chmod 711 "$DATA"
+    install_packages
+    WG_TOOL=$(command -v wg)
+    [ -z "$want_tailscale" ] || install_tailscale
+    sign_in_to_tailscale
+    find_addresses
+    case "$from" in "$OPT"/*) VERSION=$(readlink "$OPT/current") ;; *)
+        temp
+        mkdir "$TEMP/new"
+        for f in ontagio_agent.py install.sh install.ps1 linux macos wazuh; do cp -R "$from/$f" "$TEMP/new/"; done
+        chown -R 0:0 "$TEMP/new"
+        put_program ;;
+    esac
+    [ "$want_wazuh" != yes ] || load_wazuh
+    [ -s "$SETTINGS/tunnel.key" ] || (umask 077; "$WG_TOOL" genkey > "$SETTINGS/tunnel.key")
+    open_firewall
+    temp
+    "$PYTHON" -B "$OPT/current/ontagio_agent.py" code "$PORT" "$("$WG_TOOL" pubkey < "$SETTINGS/tunnel.key")" "$ADDRESSES" "$(services | paste -sd, -)" "$TEMP/call" || exit 1
+    # Written by our own program, which has checked every value.
+    . "$TEMP/call"
+    [ -z "$before" ] || [ "$before" = "$ONTAGIO_KEY" ] || die "this device is already connected to another Ontagio. Remove that first: sudo ontagio-agent uninstall"
+    say "Ontagio has called. Opening the tunnel."
+    BIND=$MY_IP
+    write_tunnel
+    start_tunnel
+    tries=${ONTAGIO_WAIT:-240}
+    until reachable; do
+        tries=$((tries - 1))
+        [ "$tries" -gt 0 ] || die "the tunnel did not open. The page in Ontagio says why. Then: sudo ontagio-agent code"
+        sleep 5
+    done
+    say "the tunnel works"
+    add_log ssh
+    [ -n "$want_wazuh" ] || WITH_WAZUH=''
+    asked_key=$ONTAGIO_KEY
+    finish
+    [ -n "$WITH_WAZUH" ] || [ -z "$want_wazuh" ] || say "Wazuh is not running in Ontagio, so its agent waits here, switched off. When it runs there: sudo ontagio-agent code"
 }
 
 choose() {      # sets IDS: the given one, or all
@@ -642,6 +796,9 @@ case "${1:-}" in
     test) shift; need_root; find_python || die "Python 3 is missing"; choose "${1:-}"; for i in $IDS; do agent test "$i"; done ;;
     update) shift; [ "${1:-}" != --yes ] || YES=yes; update ;;
     uninstall) shift; id=''; for a in "$@"; do if [ "$a" = --yes ]; then YES=yes; else id=$a; fi; done; uninstall "$id" ;;
+    code|setup) shift; setup "$@" ;;
+    --without-*|--yes) setup "$@" ;;
     --*) install_all "$@" ;;
-    *) if [ -f "$0" ]; then sed -n '2,11p' "$0"; else echo 'Use the command that Ontagio shows in "Connect a service".'; fi; exit 2 ;;
+    '') if [ -f "$0" ] && [ -z "$MAC" ] && [ ! -L "$0" ]; then setup; else sed -n '2,13p' "$0" 2> /dev/null || :; exit 2; fi ;;
+    *) if [ -f "$0" ]; then sed -n '2,13p' "$0"; else echo 'Use the command that Ontagio shows in "Connect a service".'; fi; exit 2 ;;
 esac

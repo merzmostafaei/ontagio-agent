@@ -6,14 +6,17 @@
     ontagio_agent.py test CONFIG      send one harmless test event
     ontagio_agent.py status CONFIG    is it sending, what waits, what was lost
     ontagio_agent.py enroll CONFIG    exchange the one-time token on standard input for a key of its own
+    ontagio_agent.py code …           show the code of this device and wait for Ontagio (install.sh uses it)
 
 Raw log lines, user names, message texts and session ids never leave this machine. What is sent: the kind of event, the time,
 the name of the log, the remote address, open ports, disk/CPU/memory use, and what is declared in the config.
 It only reads; it cannot change anything here and takes no orders from Ontagio.
 """
+import base64
 import contextlib
 import datetime
 import hashlib
+import hmac
 import http.client
 import ipaddress
 import json
@@ -23,6 +26,7 @@ import re
 import secrets
 import select
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -31,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
 MAX_QUEUE = 5000
 KEEP_FREE = 500                 # of the queue, for what is not read from a log
@@ -817,6 +821,96 @@ def enroll(path):
     print(f"Connected as: {c['name']}")
 
 
+# --- one code instead of a command. The code tells Ontagio where this device is and carries a one-time secret. Ontagio then calls the port that
+# --- the tunnel will use, with one message signed with that secret. Nothing in the message is secret; anybody else gets no answer at all.
+CALL = b"ontagio2"
+WG_KEY = re.compile(r"[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=")
+
+
+def sign(secret, what, body=b""):
+    return hmac.new(secret, what + body, hashlib.sha256).digest()
+
+
+def once(secret):
+    """The one-time token. Both sides make it from the secret, so it is never sent outside the tunnel."""
+    return "once_" + base64.urlsafe_b64encode(sign(secret, b"token")).decode().rstrip("=")
+
+
+def make_code(secret, key, port, addresses, name, kept):
+    name = re.sub(r"[^A-Za-z0-9._-]", "-", name)[:60].strip("-.") or "device"
+    text = "~".join(("ontagio2", key, str(port), base64.urlsafe_b64encode(secret).decode().rstrip("="), addresses, name, VERSION, kept))
+    return text + "~" + hashlib.sha256(text.encode()).hexdigest()[:8]
+
+
+def read_call(secret, data):
+    """What Ontagio says in its call, or None. Every value is checked, because install.sh writes it into files of root."""
+    if not data.startswith(CALL) or not len(CALL) + 32 < len(data) <= 1200:
+        return None
+    body, mark = data[len(CALL):-32], data[-32:]
+    if not hmac.compare_digest(mark, sign(secret, b"call", body)):
+        return None
+    try:
+        c = json.loads(body)
+        ours, theirs = ipaddress.IPv4Address(c["my"]), ipaddress.IPv4Address(c["ip"])
+        numbers = all(type(c[k]) is int for k in ("port", "service")) and 0 < c["port"] < 65536 and 0 < c["service"] < 10**15
+        if not (numbers and WG_KEY.fullmatch(c["key"]) and re.fullmatch(r"[0-9a-f]{64}", c["sum"]) and type(c["wazuh"]) is bool and ours.is_private and theirs.is_private and ours != theirs):
+            return None
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return None
+    return {"ONTAGIO_KEY": c["key"], "ONTAGIO_IP": str(theirs), "MY_IP": str(ours), "URL": f"http://{theirs}:{c['port']}", "SERVICE": str(c["service"]),
+            "SUM": c["sum"], "WITH_WAZUH": "yes" if c["wazuh"] else ""}
+
+
+def wait_for_call(secret, port, seconds):
+    """Listens on the port of the future tunnel until Ontagio calls. Only a signed message is answered."""
+    listeners = []
+    try:
+        for family, host in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+            try:
+                s = socket.socket(family, socket.SOCK_DGRAM)
+                if family == socket.AF_INET6:
+                    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                s.bind((host, port))
+                s.setblocking(False)
+                listeners.append(s)
+            except OSError:
+                if family == socket.AF_INET:
+                    raise
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            for s in select.select(listeners, [], [], min(60, max(0, end - time.monotonic())))[0]:
+                try:
+                    data, sender = s.recvfrom(2048)
+                except OSError:
+                    continue
+                found = read_call(secret, data)
+                if found:
+                    for _ in range(3):          # so Ontagio knows at once which address was the right one
+                        with contextlib.suppress(OSError):
+                            s.sendto(CALL + sign(secret, b"heard", data), sender)
+                    return found
+        return None
+    finally:
+        for s in listeners:
+            s.close()
+
+
+def code(port, key, addresses, kept, out):
+    """Prints the code, waits for the call, and leaves what it said in the file `out` for install.sh."""
+    secret = secrets.token_bytes(32)
+    print("\n  Your code (copy all of it):\n\n" + make_code(secret, key, int(port), addresses, socket.gethostname(), kept) + "\n\n"
+          "  In Ontagio: Services > Add a device > paste it.\n"
+          "  It works once, for 24 hours, while this window is open. Show it to nobody else.\n", flush=True)
+    try:
+        found = wait_for_call(secret, int(port), 24 * 3600)
+    except KeyboardInterrupt:
+        sys.exit("\nStopped. This code no longer works. For a new one: sudo ontagio-agent code")
+    if not found:
+        sys.exit("The code has expired. For a new one: sudo ontagio-agent code")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write("".join(f"{k}='{v}'\n" for k, v in {**found, "TOKEN": once(secret)}.items()))
+
+
 def test(path):
     c = load(path)
     try:
@@ -851,6 +945,9 @@ def status(path):
 
 
 def main():
+    if len(sys.argv) == 7 and sys.argv[1] == "code":
+        os.umask(0o077)
+        return code(*sys.argv[2:])
     if len(sys.argv) != 3 or sys.argv[1] not in ("run", "show", "test", "status", "enroll"):
         sys.exit(__doc__)
     command, path = sys.argv[1:]
