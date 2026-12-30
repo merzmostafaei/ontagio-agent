@@ -1,7 +1,8 @@
 #!/bin/sh
 # Connects this Linux server or Mac to Ontagio, and looks after the connection later.
 #
-#   sudo ./install.sh                      (first time, Linux) installs everything and shows ONE code for Ontagio
+#   ./install.sh                           (first time, Linux) installs everything and shows ONE code for Ontagio, in a window if there is
+#                                          a desktop. Later the icon "Connect to Ontagio" does the same. With sudo: always in the terminal
 #   sudo ontagio-agent code                a new code: the old one was lost, or to connect this device again
 #   (or, for a Mac and Windows) the command that Ontagio shows in "Connect a service"
 #   sudo ontagio-agent status              is it sending, what waits, what was lost
@@ -42,6 +43,8 @@ WAZUH_HOME=/var/ossec
 [ -z "$MAC" ] || WAZUH_HOME=/Library/Ossec
 TEMP=
 ONE_CODE=
+WINDOW=                                 # yes: linux/window.py started us, reads what we print and answers on file number 3
+ICON=/usr/share/applications/ontagio-agent.desktop
 
 say() { echo "ontagio: $*"; }
 die() { echo "ontagio: $*" >&2; exit 1; }
@@ -58,6 +61,12 @@ noted() { grep -Fqxs "$1" "$SETTINGS/installed"; }
 YES=
 ask() {
     [ -z "$YES" ] || return 0
+    if [ -n "$WINDOW" ]; then
+        echo "@@go"
+        read -r answer <&3 || answer=
+        [ "$answer" = y ]
+        return
+    fi
     (: < /dev/tty) 2> /dev/null || die "there is nobody to ask. Run it in a terminal, or add --yes."
     printf 'ontagio: %s [y/N] ' "$1" > /dev/tty
     read -r answer < /dev/tty || answer=
@@ -224,6 +233,16 @@ install_tailscale() {
 
 sign_in_to_tailscale() {
     have tailscale && [ "$(tailscale_state)" != Running ] || return 0
+    if [ -n "$WINDOW" ]; then
+        echo "@@tailscale"
+        read -r answer <&3 || die "stopped, because the window was closed"
+        [ "$answer" = y ] || return 0
+        result=0
+        "$PYTHON" -B "$1/ontagio_agent.py" signin || result=$?
+        [ "$result" -ne 2 ] || die "stopped, because the window was closed"
+        [ "$result" -eq 0 ] || say "it goes on without Tailscale"
+        return 0
+    fi
     [ -z "$YES" ] && (: < /dev/tty) 2> /dev/null || { say "Tailscale is not signed in. If Ontagio is in another network: sudo tailscale up, then sudo ontagio-agent code"; return 0; }
     printf 'ontagio: Sign in to Tailscale now? It shows a link to open. Use the same account as on the computer of Ontagio.\n         Only if both are in the same network it is not needed: then type n. [Y/n] ' > /dev/tty
     read -r answer < /dev/tty || answer=n
@@ -361,7 +380,28 @@ put_program() {         # $TEMP/new becomes the program
     ln -sfn "$VERSION" "$OPT/current"
     [ ! -e "$COMMAND" ] || [ -L "$COMMAND" ] || die "$COMMAND exists and is not ours"
     ln -sfn "$OPT/current/install.sh" "$COMMAND"
-    [ -n "$MAC" ] || { install -m 644 "$OPT/current/linux/ontagio-agent@.service" /etc/systemd/system/; systemctl daemon-reload; }
+    [ -n "$MAC" ] || { install -m 644 "$OPT/current/linux/ontagio-agent@.service" /etc/systemd/system/; systemctl daemon-reload; put_icon; }
+}
+
+# --- the icon "Connect to Ontagio", only where there is a desktop
+can_window() { "$PYTHON" -c 'import gi; gi.require_version("Gtk", "3.0")' > /dev/null 2>&1 && have pkexec; }
+as_person() {           # as_person UID ARGUMENT: window.py puts or takes the icon on the desktop with the rights of that person, never with ours
+    entry=$(getent passwd "$1") || return 0
+    runuser -u "$(echo "$entry" | cut -d: -f1)" -- env HOME="$(echo "$entry" | cut -d: -f6)" XDG_RUNTIME_DIR="/run/user/$1" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$1/bus" \
+        "$PYTHON" -I -B "$OPT/current/linux/window.py" "$2" < /dev/null > /dev/null 2>&1 || :
+}
+put_icon() {
+    [ -f "$OPT/current/linux/window.py" ] && can_window || return 0
+    mkdir -p "$(dirname "$ICON")"
+    install -m 644 "$OPT/current/linux/ontagio-agent.desktop" "$ICON"
+    person=${PKEXEC_UID:-${SUDO_UID:-0}}
+    # Once for each person: whoever throws the icon away does not get it again.
+    if valid_id "$person" && [ "$person" -ne 0 ] && ! noted "icon $person"; then as_person "$person" --icon; note "icon $person"; fi
+}
+take_icon() {
+    [ -z "$MAC" ] || return 0
+    sed -n 's/^icon //p' "$SETTINGS/installed" 2> /dev/null | while read -r p; do ! valid_id "$p" || as_person "$p" --no-icon; done
+    rm -f -- "${ICON:?}"
 }
 
 make_user() {
@@ -676,7 +716,7 @@ setup() {
     install_packages
     WG_TOOL=$(command -v wg)
     [ -z "$want_tailscale" ] || install_tailscale
-    sign_in_to_tailscale
+    sign_in_to_tailscale "$from"
     find_addresses
     case "$from" in "$OPT"/*) VERSION=$(readlink "$OPT/current") ;; *)
         temp
@@ -693,6 +733,7 @@ setup() {
     # Written by our own program, which has checked every value.
     . "$TEMP/call"
     [ -z "$before" ] || [ "$before" = "$ONTAGIO_KEY" ] || die "this device is already connected to another Ontagio. Remove that first: sudo ontagio-agent uninstall"
+    [ -z "$WINDOW" ] || echo "@@called"
     say "Ontagio has called. Opening the tunnel."
     BIND=$MY_IP
     write_tunnel
@@ -709,6 +750,7 @@ setup() {
     asked_key=$ONTAGIO_KEY
     finish
     [ -n "$WITH_WAZUH" ] || [ -z "$want_wazuh" ] || say "Wazuh is not running in Ontagio, so its agent waits here, switched off. When it runs there: sudo ontagio-agent code"
+    [ -z "$WINDOW" ] || echo "@@done"
 }
 
 choose() {      # sets IDS: the given one, or all
@@ -717,6 +759,17 @@ choose() {      # sets IDS: the given one, or all
     [ -n "${1:-}" ] || return 0
     valid_id "$1" && [ -d "$DATA/$1" ] || die "there is no service $1 here. There are: $(echo "$IDS" | paste -sd' ' -)"
     IDS=$1
+}
+
+first_time() {          # ./install.sh in the cloned folder
+    [ "$(id -u)" -ne 0 ] || { setup; return; }
+    here=$(readlink -f "$0")
+    if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -z "${SSH_CONNECTION:-}" ] && find_python && can_window; then
+        echo "ontagio: a window opens. Without a window: sudo $here"
+        exec "$PYTHON" -B "$(dirname "$here")/linux/window.py" --start
+    fi
+    have sudo || need_root
+    exec sudo "$here"
 }
 
 show_status() {
@@ -788,6 +841,7 @@ uninstall() {
     ! noted user || userdel ontagio-agent 2> /dev/null || :
     kept=$(sed -n 's/^package //p' "$SETTINGS/installed" 2> /dev/null | paste -sd' ' -)
     [ ! -L /usr/local/bin/ontagio-agent ] || rm -f -- /usr/local/bin/ontagio-agent
+    take_icon
     rm -rf -- /etc/ontagio-agent /var/lib/ontagio-agent /opt/ontagio-agent
     say "removed."
     [ -z "$kept" ] || say "These packages were installed for Ontagio and stay, because other programs may use them by now: $kept"
@@ -799,8 +853,9 @@ case "${1:-}" in
     update) shift; [ "${1:-}" != --yes ] || YES=yes; update ;;
     uninstall) shift; id=''; for a in "$@"; do if [ "$a" = --yes ]; then YES=yes; else id=$a; fi; done; uninstall "$id" ;;
     code|setup) shift; setup "$@" ;;
+    window) ONTAGIO_WINDOW=yes WINDOW=yes; export ONTAGIO_WINDOW; exec 3<&0 < /dev/null; setup ;;
     --without-*|--yes) setup "$@" ;;
     --*) install_all "$@" ;;
-    '') if [ -f "$0" ] && [ -z "$MAC" ] && [ ! -L "$0" ]; then setup; else sed -n '2,13p' "$0" 2> /dev/null || :; exit 2; fi ;;
+    '') if [ -f "$0" ] && [ -z "$MAC" ] && [ ! -L "$0" ]; then first_time; else sed -n '2,13p' "$0" 2> /dev/null || :; exit 2; fi ;;
     *) if [ -f "$0" ]; then sed -n '2,13p' "$0"; else echo 'Use the command that Ontagio shows in "Connect a service".'; fi; exit 2 ;;
 esac

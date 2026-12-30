@@ -12,6 +12,9 @@ Group=ontagio-agent
 # The settings with the key, and beside them the queue of events that are not sent yet. Only this user can read them.
 StateDirectory=ontagio-agent/%i
 StateDirectoryMode=0700
+# Here lies one empty file, as old as the last message that arrived: the window of the icon reads its age. Nothing else is in it.
+RuntimeDirectory=ontagio-agent/%i
+RuntimeDirectoryMode=0755
 WorkingDirectory=/var/lib/ontagio-agent/%i
 ExecStart=/usr/bin/env python3 -B /opt/ontagio-agent/current/ontagio_agent.py run /var/lib/ontagio-agent/%i/agent.json
 Restart=always

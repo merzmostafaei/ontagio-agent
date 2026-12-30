@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
 MAX_QUEUE = 5000
 KEEP_FREE = 500                 # of the queue, for what is not read from a log
@@ -592,6 +592,9 @@ class Agent:
                 self.lose(events=refused)                           # Ontagio did not understand them, for example too old after a long silence
             self.state["sent_at"] = time.time()
             self.state.pop("refused", None)
+            if os.environ.get("RUNTIME_DIRECTORY"):             # for the window of the icon, which may not read our state
+                with contextlib.suppress(OSError), open(os.path.join(os.environ["RUNTIME_DIRECTORY"], "sent"), "w"):
+                    pass
             self.save()
             if not self.queue:
                 return
@@ -824,6 +827,7 @@ def enroll(path):
 # --- one code instead of a command. The code tells Ontagio where this device is and carries a one-time secret. Ontagio then calls the port that
 # --- the tunnel will use, with one message signed with that secret. Nothing in the message is secret; anybody else gets no answer at all.
 CALL = b"ontagio2"
+WINDOW = 3 if os.environ.get("ONTAGIO_WINDOW") else None       # install.sh keeps the answers of the window on this file number
 WG_KEY = re.compile(r"[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=")
 
 
@@ -861,8 +865,9 @@ def read_call(secret, data):
             "SUM": c["sum"], "WITH_WAZUH": "yes" if c["wazuh"] else ""}
 
 
-def wait_for_call(secret, port, seconds):
-    """Listens on the port of the future tunnel until Ontagio calls. Only a signed message is answered."""
+def wait_for_call(secret, port, seconds, person=None):
+    """Listens on the port of the future tunnel until Ontagio calls. Only a signed message is answered.
+    person: a file number that ends when the window is closed; then nobody waits any more."""
     listeners = []
     try:
         for family, host in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
@@ -878,7 +883,11 @@ def wait_for_call(secret, port, seconds):
                     raise
         end = time.monotonic() + seconds
         while time.monotonic() < end:
-            for s in select.select(listeners, [], [], min(60, max(0, end - time.monotonic())))[0]:
+            for s in select.select(listeners + ([person] if person else []), [], [], min(60, max(0, end - time.monotonic())))[0]:
+                if s == person:
+                    if not os.read(person, 100):
+                        sys.exit("The window was closed. This code no longer works.")
+                    continue
                 try:
                     data, sender = s.recvfrom(2048)
                 except OSError:
@@ -895,14 +904,38 @@ def wait_for_call(secret, port, seconds):
             s.close()
 
 
+def signin():
+    """Only with the window: `tailscale up`, and its link goes to the window, which opens the browser. Any answer of the person ends it."""
+    p = subprocess.Popen(["tailscale", "up", "--accept-dns=false", "--timeout=10m"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    seen = b""
+    while True:
+        ready = select.select([p.stdout, WINDOW], [], [])[0]
+        if WINDOW in ready:
+            left = not os.read(WINDOW, 100)
+            p.terminate()
+            p.wait()
+            sys.exit(2 if left else 1)
+        new = os.read(p.stdout.fileno(), 4096)
+        if not new:
+            sys.exit(1 if p.wait() else 0)
+        before, seen = seen, (seen + new)[-8000:]
+        link = re.search(rb"https://login\.tailscale\.com/[A-Za-z0-9/_-]+(?=\s)", seen)
+        if link and not re.search(rb"https://login\.tailscale\.com/[A-Za-z0-9/_-]+(?=\s)", before):
+            print("@@open " + link[0].decode(), flush=True)
+
+
 def code(port, key, addresses, kept, out):
     """Prints the code, waits for the call, and leaves what it said in the file `out` for install.sh."""
     secret = secrets.token_bytes(32)
-    print("\n  Your code (copy all of it):\n\n" + make_code(secret, key, int(port), addresses, socket.gethostname(), kept) + "\n\n"
+    text = make_code(secret, key, int(port), addresses, socket.gethostname(), kept)
+    if WINDOW:
+        print("@@code " + text, flush=True)
+    else:
+        print("\n============ YOUR CODE: copy everything between the two lines ============\n\n" + text + "\n\n==========================================================================\n\n"
           "  In Ontagio: Services > Add a service > paste it.\n"
           "  It works once, for 24 hours, while this window is open. Show it to nobody else.\n", flush=True)
     try:
-        found = wait_for_call(secret, int(port), 24 * 3600)
+        found = wait_for_call(secret, int(port), 24 * 3600, WINDOW)
     except KeyboardInterrupt:
         sys.exit("\nStopped. This code no longer works. For a new one: sudo ontagio-agent code")
     if not found:
@@ -948,6 +981,8 @@ def main():
     if len(sys.argv) == 7 and sys.argv[1] == "code":
         os.umask(0o077)
         return code(*sys.argv[2:])
+    if sys.argv[1:] == ["signin"] and WINDOW:
+        return signin()
     if len(sys.argv) != 3 or sys.argv[1] not in ("run", "show", "test", "status", "enroll"):
         sys.exit(__doc__)
     command, path = sys.argv[1:]

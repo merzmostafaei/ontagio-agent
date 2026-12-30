@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Connect to Ontagio
+Comment=Shows the code that connects this device to Ontagio, or the state of the connection
+Exec=/usr/bin/python3 -I -B /opt/ontagio-agent/current/linux/window.py
+Icon=/opt/ontagio-agent/current/linux/ontagio.svg
+Terminal=false
+Categories=System;Security;
+StartupWMClass=com.ontagio.agent
