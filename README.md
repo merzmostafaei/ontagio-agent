@@ -112,3 +112,11 @@ The Wazuh agent, if installed, separately reports changes to system files to you
 | `install.sh` · `install.ps1` | Install, status, test, update, uninstall |
 | `linux/` · `macos/` · `wazuh/` | Templates used by the installers |
 | `tests/` | The test suite (needs `pytest`): `python3 tests/run.py` |
+
+## License
+
+Copyright (C) 2026 merzmostafaei
+
+The Ontagio agent is free software under the [GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only). You may use, change and share it, also commercially. Whoever passes on a changed version, or lets others use one over a network, must offer them its source code under the same license. It comes without any warranty.
+
+WireGuard, Tailscale, Wazuh and Python are programs of other people with their own licenses. The installer loads them; they are not part of this repository.
