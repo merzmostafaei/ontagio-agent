@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="linux/ontagio.svg" alt="" width="96">
+<img src="docs/img/mascot.svg" alt="The Ontagio mascot with three small agents beside it" width="640">
 
 # Ontagio Agent
 
