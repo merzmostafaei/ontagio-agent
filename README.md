@@ -1,63 +1,114 @@
-# ontagio-agent
+<div align="center">
 
-What a server or computer needs to be watched by Ontagio: a small program that reads the logs you choose, and the installers for it.
-Ontagio itself is another repository. Here is nothing that belongs to one customer or one product.
+<img src="linux/ontagio.svg" alt="" width="96">
 
-## Install
+# Ontagio Agent
 
-**Linux, everything together:**
+**Connect a server or computer to [Ontagio](https://github.com/merzmostafaei/ontagio) with one code.**<br>
+A small, read-only agent that reports what matters and keeps your logs where they are.
+
+![Version](https://img.shields.io/badge/version-0.5.0-2ee6c0)
+![Python](https://img.shields.io/badge/python-3.9%2B-4cc3ff)
+![Platforms](https://img.shields.io/badge/platforms-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-555)
+
+[Quick start](#quick-start) · [Mac and Windows](#mac-and-windows) · [Everyday commands](#everyday-commands) · [Privacy](#privacy) · [Documentation](#documentation)
+
+</div>
+
+> [!IMPORTANT]
+> The agent is one half of Ontagio. You also need the dashboard, which runs on your own computer: **[get Ontagio first](https://github.com/merzmostafaei/ontagio#install)**.
+> Ontagio is in a **test phase**: try it out, but do not rely on it yet to protect real customers.
+
+## Quick start
+
+For **Linux** with systemd and `apt` or `dnf`. On the machine you want to watch:
 
 ```sh
-gh repo clone merzmostafaei/ontagio-agent
+git clone https://github.com/merzmostafaei/ontagio-agent.git
 ./ontagio-agent/install.sh
 ```
 
-It installs the agent, WireGuard, the Wazuh agent and, for a device without a public address, Tailscale. With a desktop it does that in a window, and leaves the icon **Connect to Ontagio**; without one, in the terminal. Then it shows **one code**. Paste it in Ontagio: Services → Add a service.
-Leave out a part in the terminal: `sudo ./ontagio-agent/install.sh --without-wazuh` or `--without-tailscale`. The code works once; until then show it to nobody.
+Then, in three steps:
 
-**Mac, Windows, or without access to this repository:** do not download anything from here. In Ontagio open **Services → Add a service → Other ways** and answer three questions. Ontagio then shows **one
-command** for that service. It carries the installer inside it, so the server needs no access to this repository and no GitHub login.
+1. **Confirm.** The installer lists everything it will change and asks before it does anything.
+2. **Copy the code.** With a desktop it appears in a window with a copy button. On a server it appears in the terminal.
+3. **Paste it in Ontagio:** **Services → Add a service**. Done: the service shows as connected.
 
-| System | Where to paste it | Needs |
+The code works once, for 24 hours, while the installer is still open. Show it to nobody else.
+
+### What gets installed
+
+| Part | What it is for |
+|---|---|
+| **Ontagio agent** | Reads SSH sign-ins (add more logs later in Ontagio) |
+| **WireGuard** | An encrypted tunnel that carries only the messages to Ontagio |
+| **Wazuh agent** | Watches system files for changes. Active response is off, so it cannot act |
+| **Tailscale** | Added on Debian and Ubuntu if the machine has no public IPv4 address, so Ontagio can find it. Needs a free account |
+
+To leave out an optional part:
+
+```sh
+sudo ./ontagio-agent/install.sh --without-wazuh --without-tailscale
+```
+
+On a desktop, the installer also leaves an icon, **Connect to Ontagio**, that shows the state of the connection.
+
+## Mac and Windows
+
+No download needed. In Ontagio, open **Services → Add a service → Other ways** and answer three questions. Ontagio gives you **one command** with everything it needs.
+
+| System | Paste the command into | You need |
 |---|---|---|
-| Linux | a terminal | systemd, apt or dnf |
-| macOS | Terminal | Python 3 (`xcode-select --install`), and [Homebrew](https://brew.sh) for WireGuard |
-| Windows 10/11, Server 2019 or newer | PowerShell **as administrator** | 64-bit Intel or AMD |
+| macOS | Terminal | Python 3 (`xcode-select --install`) and [Homebrew](https://brew.sh) for WireGuard |
+| Windows 10/11, Server 2019+ | PowerShell **as administrator** | 64-bit Intel or AMD |
 
-The installer shows what it will change and asks before it changes anything. All versions are fixed and every download is checked with SHA-256.
+> [!NOTE]
+> The Mac and Windows installers have **not yet been tried on real machines**.
 
-## Afterwards
+This way also works on Linux, if you want to choose the logs from the start.
 
-On Linux and macOS put `sudo` in front.
+## Everyday commands
+
+On Linux and macOS, put `sudo` in front.
 
 | Command | What it does |
 |---|---|
-| `ontagio-agent code` | a new code: to connect this device again, or because the first one was lost (Linux) |
-| `ontagio-agent status` | is it sending, what waits, what was lost |
-| `ontagio-agent test` | sends one harmless test event |
-| `ontagio-agent update` | installs the version that your Ontagio offers now |
-| `ontagio-agent uninstall` | removes only what the installer added. `uninstall 12` removes only service 12 |
+| `ontagio-agent status` | Is it sending? What is waiting, what was lost? |
+| `ontagio-agent test` | Sends one harmless test event |
+| `ontagio-agent update` | Installs the version your Ontagio offers |
+| `ontagio-agent code` | Shows a new code, to connect again (Linux) |
+| `ontagio-agent uninstall` | Removes what the installer added. `uninstall 12` removes only service 12 |
 
-Packages of the system that were missing before (Python, WireGuard, nftables, Tailscale) stay after an uninstall, because something else may use them
-by then. The command names them.
+System packages installed along the way (Python, WireGuard, nftables, Tailscale) stay after an uninstall, because other programs may use them by then.
 
-## What is sent
+## Privacy
 
-The kind of event (for example "refused SSH sign-in"), the time, the name of the log, the remote address, open ports, and how full the disk,
-processor and memory are. **Never** the text of a log line, names of users, messages, calls, transcripts, passwords or keys.
-
-The agent only reads. It takes no orders from Ontagio. If Ontagio is off, your programs notice nothing: events wait in a small file (5000 at
-most), and what did not fit is counted and shown in Ontagio as lost.
-
-## The parts
-
-| | |
+| Leaves your machine | Never leaves your machine |
 |---|---|
-| `ontagio_agent.py` | the agent. Python 3.9+, no packages |
-| `install.sh`, `install.ps1` | install, status, test, update, uninstall |
-| `linux/`, `macos/`, `wazuh/` | templates that the installers use |
-| `tests/run.py` | all tests of the agent |
-| `docs/` | [guide in Persian](docs/connect.fa.md), [own security events](docs/events.md), [formats of logs](docs/logs.md) |
+| The kind of event, such as "refused SSH sign-in" | The text of log lines |
+| The time and the name of the log | User names |
+| The remote address and open ports | Messages, calls and transcripts |
+| Disk, processor and memory use | Passwords and keys |
 
-If your program writes its log in a form that the agent does not know, see [docs/logs.md](docs/logs.md).
-To report security events that only your program can see, write one line of JSON: [docs/events.md](docs/events.md).
+The Wazuh agent, if installed, separately reports changes to system files to your Ontagio.
+
+- **Read-only.** The agent takes no orders from Ontagio.
+- **Harmless when offline.** Up to 5000 events wait on disk. Anything beyond that is counted and shown as lost.
+- **Verified downloads.** The installers check what they download against fixed SHA-256 sums or signing keys.
+
+## Documentation
+
+| Guide | |
+|---|---|
+| [Supported logs](docs/logs.md) | SSH, web servers, Asterisk and any program |
+| [Send your own security events](docs/events.md) | One line of JSON, no library needed |
+| [راهنمای فارسی](docs/connect.fa.md) | How to connect a service, in Persian |
+
+## For developers
+
+| Path | What it is |
+|---|---|
+| `ontagio_agent.py` | The agent: one file, Python 3.9+, standard library only |
+| `install.sh` · `install.ps1` | Install, status, test, update, uninstall |
+| `linux/` · `macos/` · `wazuh/` | Templates used by the installers |
+| `tests/` | The test suite (needs `pytest`): `python3 tests/run.py` |
